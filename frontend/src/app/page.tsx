@@ -4,7 +4,7 @@ import { redirect } from "next/navigation"
 
 import { LandingPage } from "@/components/landing/landing-page"
 
-const TITLE = "Sentra: find, prove and fix the weaknesses in your AI applications"
+const TITLE = "Sentra"
 const DESCRIPTION =
   "Sentra tests the chatbots, RAG systems and tool-using agents that you own or are allowed to test, keeps the evidence of every finding, and tests each approved fix again."
 
