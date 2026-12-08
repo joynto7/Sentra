@@ -170,6 +170,7 @@ async def respond(
                                 "name": call.name,
                                 "arguments": json.dumps(call.arguments),
                             },
+                            **call.extra,
                         }
                         for call in completion.tool_calls
                     ],

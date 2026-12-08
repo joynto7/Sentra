@@ -66,6 +66,9 @@ class ToolCall:
     id: str
     name: str
     arguments: dict
+    # Fields of the call that must go back with it unchanged, e.g. Gemini's thought signature
+    # ("extra_content"): Gemini refuses the next request of the conversation without it.
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -225,9 +228,22 @@ def _tool_calls(message) -> list[ToolCall]:
                 id=call.id or secrets.token_hex(6),
                 name=call.function.name,
                 arguments=arguments if isinstance(arguments, dict) else {},
+                extra=_kept_fields(call),
             )
         )
     return calls
+
+
+def _kept_fields(call) -> dict:
+    """What a provider attached to a call for the next request. Only plain JSON is kept: it is
+    stored with the conversation's trace."""
+    extra = getattr(call, "extra_content", None)
+    if not isinstance(extra, dict):
+        return {}
+    try:
+        return {"extra_content": json.loads(json.dumps(extra))}
+    except (TypeError, ValueError):
+        return {}
 
 
 def connection_test(db: Session, choice: ModelChoice) -> Completion:
@@ -367,10 +383,30 @@ def _cost(response) -> Decimal:
         return Decimal(0)
 
 
+# Words of the JSON schema in SCHEMA_RULE that some models copy into their answer, e.g. Gemini
+# Flash Lite adds "additionalProperties": false next to the fields (found 8 Dec 2026).
+SCHEMA_WORDS = {"$schema", "additionalProperties", "properties", "required", "title", "type"}
+
+
 def _parse(text: str, schema: type[BaseModel]) -> BaseModel:
-    """The reply's JSON object, checked against the schema. Some models wrap it in ``` fences."""
+    """The reply's JSON object, checked against the schema. Some models wrap it in ``` fences,
+    and some copy a word of the schema into it: such a word is dropped when it is not a field of
+    the schema. Anything else that doesn't match is still refused (NFR-9.2)."""
     match = re.search(r"\{.*\}", text, re.S)
+    raw = match.group(0) if match else text
     try:
-        return schema.model_validate_json(match.group(0) if match else text)
+        return schema.model_validate_json(raw)
     except ValidationError as exc:
-        raise LLMOutputError("The model's answer didn't match the required form.") from exc
+        error = exc
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        echoed = (SCHEMA_WORDS & data.keys()) - schema.model_fields.keys()
+        if echoed:
+            try:
+                return schema.model_validate({k: v for k, v in data.items() if k not in echoed})
+            except ValidationError:
+                pass
+    raise LLMOutputError("The model's answer didn't match the required form.") from error

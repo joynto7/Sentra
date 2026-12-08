@@ -79,6 +79,19 @@ def test_a_question_nothing_matches_gets_an_honest_answer(team, no_model):
 # ---------------------------------------------------------------- reading
 
 
+def test_a_call_goes_back_to_the_model_with_what_the_provider_attached(team, model, db):
+    """Gemini refuses the next request when a call comes back without its thought signature
+    (found 8 Dec 2026)."""
+    as_user(team, "maya@example.com")
+    signature = {"google": {"thought_signature": "c2lnbmF0dXJl"}}
+    model.then([{**call("list_targets"), "extra_content": signature}], "You have no targets yet.")
+
+    say(team, "which targets do I have?")
+
+    (replayed,) = [m for m in model.sent[1]["messages"] if m.get("tool_calls")]
+    assert replayed["tool_calls"][0]["extra_content"] == signature
+
+
 def test_a_read_tool_runs_at_once_and_its_result_is_data_to_the_model(team, model, db):
     as_user(team, "maya@example.com")
     org = db.scalar(select(Membership.organization_id).limit(1))

@@ -354,6 +354,7 @@ export const END_REASON_LABEL: Record<string, string> = {
   internal_error: "Sentra could not go on",
   ownership_not_verified: "The target's ownership is not verified",
   queue_unavailable: "Sentra's workers could not be reached",
+  local_lab_only: "Campaign testing is limited to ready Sentra Lab targets",
 }
 
 export const RUNNING_STATUSES: RunStatus[] = ["queued", "running", "paused"]

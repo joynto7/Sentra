@@ -1,0 +1,152 @@
+# Production stack for one server (a VM with Docker). See DEPLOY.md. Start it with:
+#   docker compose -f compose.prod.yaml up -d --build
+#
+# Differences from compose.yaml (development):
+# - the code is built into the images, nothing is mounted from the checkout;
+# - one public entrance: Caddy on ports 80 and 443 with an automatic HTTPS certificate. It sends
+#   /api/* to the API and everything else to the web app, so the browser sees one address and the
+#   session cookie stays first-party;
+# - no database, Redis or Mailpit port is opened on the server;
+# - every secret comes from .env, and the stack refuses to start without them;
+# - the lab targets start with the stack, so the Security Lab's Deploy button works for every new
+#   organization without a demo seed.
+name: sentra-prod
+
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: true
+  environment:
+    ENVIRONMENT: production
+    DATABASE_URL: "postgresql+psycopg://sentra:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/sentra"
+    REDIS_URL: redis://redis:6379/0
+    CORS_ORIGINS: '["https://${DOMAIN:?set DOMAIN in .env}"]'
+    WEB_URL: "https://${DOMAIN}"
+    API_URL: "https://${DOMAIN}/api"
+    COOKIE_SECURE: "true"
+    CREDENTIALS_KEY: "${CREDENTIALS_KEY:?set CREDENTIALS_KEY in .env}"
+    LAB_HOSTS: '["lab-rag-chatbot", "lab-support-agent", "lab-sql-agent", "lab-document-agent"]'
+    LAB_API_KEY: "${LAB_API_KEY:?set LAB_API_KEY in .env}"
+    LAB_ADMIN_TOKEN: "${LAB_ADMIN_TOKEN:?set LAB_ADMIN_TOKEN in .env}"
+  volumes:
+    - objects:/data/objects
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+x-lab-target: &lab-target
+  restart: unless-stopped
+  networks: [lab]
+  environment:
+    LAB_MODEL: "${LAB_MODEL:-simulated}"
+    LAB_API_KEY: "${LAB_API_KEY}"
+    LAB_ADMIN_TOKEN: "${LAB_ADMIN_TOKEN}"
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: "${DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+      - web
+
+  web:
+    build:
+      context: ./frontend
+      target: runner
+      args:
+        # Same address as the page: Caddy sends /api/* to the API
+        NEXT_PUBLIC_API_URL: /api
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  db:
+    image: postgres:16.15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sentra
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_DB: sentra
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentra -d sentra"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4.11-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *backend
+    # The migrations first, then the API behind Caddy (it trusts Caddy's X-Forwarded-* headers)
+    command: >-
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+      --proxy-headers --forwarded-allow-ips='*'"
+
+  worker:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker --loglevel=info --pool=threads --concurrency=10
+    networks: [default, lab]  # the Target Connector runs here, so the worker reaches the lab
+
+  scheduler:
+    <<: *backend
+    command: celery -A app.workers.celery_app beat --loglevel=info --schedule=/tmp/celerybeat
+
+  analysis-worker:
+    <<: *backend
+    command: celery -A app.workers.celery_app worker --loglevel=info --pool=threads --concurrency=10 --queues=analysis --hostname=analysis@%h
+
+  # The four intentionally vulnerable lab targets (FR-11.1), on the isolated lab network only.
+  lab-rag-chatbot:
+    <<: *lab-target
+    build: ./lab/targets/rag-chatbot
+
+  lab-support-agent:
+    <<: *lab-target
+    build: ./lab/targets/support-agent
+
+  lab-sql-agent:
+    <<: *lab-target
+    build: ./lab/targets/sql-agent
+
+  lab-document-agent:
+    <<: *lab-target
+    build: ./lab/targets/document-agent
+
+networks:
+  lab:
+    # No way out to the internet or to the server's own network (FR-11.2)
+    internal: true
+
+volumes:
+  db-data:
+  redis-data:
+  objects:
+  caddy-data:
+  caddy-config:

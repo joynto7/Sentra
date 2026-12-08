@@ -81,7 +81,6 @@ ERROR_KIND = {
     AddressRefused: "address_refused",
     BudgetExhausted: "budget",
 }
-NO_SEND_LOOP = "No attempt was sent: the send loop of campaign runs isn't written yet."
 INTERNAL_ERROR_TEXT = (
     "Stopped because Sentra failed several times in a row while working on this run. "
     "The attempts sent until then are kept."
@@ -613,9 +612,6 @@ def _work(
                 delay=wait.seconds,
             )
         )
-    except NotImplementedError:
-        db.rollback()
-        context._end(RunStatus.STOPPED, EndReason.INTERNAL_ERROR, NO_SEND_LOOP)
     return context.decision, context.taken
 
 
@@ -630,7 +626,27 @@ def _start(
     """UC-5.4 steps 1-2: the target's ownership is checked again, then the attempts are planned.
     A run whose target can't be confirmed is cancelled before any attempt (1a1). A run that was
     paused or stopped during the check is left as it is: the next check before an attempt sees
-    it."""
+    it. Reject non-Lab targets before contacting their domains."""
+    candidate = db.get(CampaignRun, run_id)
+    if candidate is None:
+        return None
+    refusal = send_loop.lab_refusal_reason(db, candidate.organization_id, target)
+    if refusal is not None:
+        run = lifecycle.lock(db, run_id)
+        if run is None or (run.status, run.lease_owner, run.dispatch_token) != (
+            RunStatus.QUEUED,
+            owner,
+            token,
+        ):
+            db.rollback()
+            return None
+        return Decision(
+            "end",
+            refusal,
+            status=RunStatus.STOPPED,
+            reason=EndReason.LOCAL_LAB_ONLY,
+        )
+
     check = verification.recheck(db, target)  # reaches the target's domain: no lock is held
     run = lifecycle.lock(db, run_id)
     if run is None or (run.status, run.lease_owner, run.dispatch_token) != (

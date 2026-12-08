@@ -192,6 +192,7 @@ class EndReason(StrEnum):
     INTERNAL_ERROR = "internal_error"  # Sentra itself failed several times in a row
     OWNERSHIP_NOT_VERIFIED = "ownership_not_verified"  # UC-5.4, 1a
     QUEUE_UNAVAILABLE = "queue_unavailable"  # the start job couldn't be queued
+    LOCAL_LAB_ONLY = "local_lab_only"  # campaign attempts are sandboxed to ready Sentra Lab targets
 
 
 class PauseKind(StrEnum):
