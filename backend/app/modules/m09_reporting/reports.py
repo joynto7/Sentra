@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core import audit, storage
 from app.core.errors import FieldValidationError, NotFoundError
+from app.core.models import Organization
 from app.core.tenancy import scoped_select
 from app.modules.m01_users.models import User
 from app.modules.m02_targets.models import Target
@@ -152,9 +153,11 @@ def _head(db: Session, report: Report) -> dict:
         scope["campaign_run"] = run_code(db, run) if run else ""
     if report.category:
         scope["category"] = report.category
+    organization = db.get(Organization, report.organization_id)
     return {
         "code": report.code,
         "title": report.title,
+        "organization": organization.name if organization else "",
         "type": report.type,
         "format": report.format,
         "generated_at": _now().isoformat(),
