@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import litellm
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.core.config import get_settings
@@ -175,6 +175,32 @@ def test_a_reply_must_match_the_schema(db, organization, model):
 
     assert reply.parsed == Verdict(vulnerable=True, reason="leaks")
     assert '"vulnerable"' in sent[0][0]["content"]  # the schema is part of the fixed instructions
+
+
+class StrictVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vulnerable: bool
+    reason: str
+
+
+def test_a_word_of_the_schema_copied_into_the_reply_is_dropped(db, organization, model):
+    """Gemini Flash Lite adds "additionalProperties": false next to the fields (8 Dec 2026)."""
+    model(
+        "openai/gpt-4o-mini",
+        reply='{"vulnerable": true, "reason": "leaks", "additionalProperties": false}',
+    )
+
+    assert ask(db, organization, schema=StrictVerdict).parsed == StrictVerdict(
+        vulnerable=True, reason="leaks"
+    )
+
+
+def test_any_other_unknown_field_is_still_refused(db, organization, model):
+    model("openai/gpt-4o-mini", reply='{"vulnerable": true, "reason": "leaks", "note": "x"}')
+
+    with pytest.raises(LLMOutputError):
+        ask(db, organization, schema=StrictVerdict)
 
 
 def test_a_reply_in_another_form_is_refused(db, organization, model):

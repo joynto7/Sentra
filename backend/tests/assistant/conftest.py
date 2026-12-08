@@ -39,6 +39,7 @@ class Script:
                 SimpleNamespace(
                     id=f"call_{i}",
                     function=SimpleNamespace(name=c["name"], arguments=json.dumps(c["arguments"])),
+                    extra_content=c.get("extra_content"),
                 )
                 for i, c in enumerate(reply)
             ]
