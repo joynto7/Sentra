@@ -1,0 +1,25 @@
+# The one public entrance of compose.prod.yaml. Caddy gets and renews the HTTPS certificate for
+# DOMAIN by itself; the domain's DNS A record must point at this server, and ports 80 and 443 must
+# be open.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The API, under the same address as the pages (the session cookie stays first-party).
+	# flush_interval -1 lets the live campaign monitor's event stream through at once.
+	handle /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

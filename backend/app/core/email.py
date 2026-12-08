@@ -19,5 +19,15 @@ def send_email(to: str, subject: str, body: str) -> None:
     if settings.email_backend == "memory":
         outbox.append(message)
         return
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+    # A real mail provider (production): TLS from the first byte on port 465, STARTTLS otherwise
+    # when asked for, and a login when a user name is set. Mailpit in development needs none.
+    if settings.smtp_ssl:
+        smtp = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10)
+    else:
+        smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10)
+    with smtp:
+        if settings.smtp_starttls and not settings.smtp_ssl:
+            smtp.starttls()
+        if settings.smtp_username:
+            smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(message)

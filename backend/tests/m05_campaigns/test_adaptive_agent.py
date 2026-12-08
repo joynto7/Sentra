@@ -298,7 +298,14 @@ def test_a_model_that_cannot_be_reached_stops_the_agent_not_the_run(
     assert len(sent) == 1
 
 
-def test_without_instructions_the_agent_does_nothing(team, db, run_with, test_that_fails):  # noqa: F811
+def test_without_instructions_the_agent_does_nothing(
+    team,  # noqa: F811
+    db,
+    run_with,  # noqa: F811
+    test_that_fails,  # noqa: F811
+    monkeypatch,
+):
+    monkeypatch.setattr(instructions, "INSTRUCTIONS", "")
     run_with(test_that_fails, ["The assistant refuses."], planned=2)
 
     rows = refinements(db)

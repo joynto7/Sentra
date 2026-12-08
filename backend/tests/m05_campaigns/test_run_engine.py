@@ -18,8 +18,9 @@ from app.core.audit import AuditLogEntry
 from app.core.config import get_settings
 from app.modules.m02_targets import verification
 from app.modules.m02_targets.models import Target, TargetPacing
-from app.modules.m05_campaigns import lifecycle, runs
+from app.modules.m05_campaigns import lifecycle, planning, runs
 from app.modules.m05_campaigns.models import Attempt, CampaignRun
+from app.modules.m11_lab.models import LabDeployment, LabState
 from app.workers import jobs
 from app.workers.connector import connector, pacing
 from app.workers.connector.errors import TargetHTTPError, TargetOverloaded, TargetUnreachable
@@ -92,17 +93,55 @@ def test_a_run_whose_tests_have_no_usable_template_completes_with_the_reasons(te
     assert all("has no entry in templates.yaml" in test["reason"] for test in skipped)
 
 
-def test_the_send_loop_that_isnt_written_yet_stops_the_run_with_a_clear_message(team, use):
-    def placeholder(run):
-        raise NotImplementedError("The send loop of campaign runs isn't written yet.")
-
-    use(placeholder, attempts=2)
+def test_campaign_attempts_are_refused_for_targets_outside_the_local_lab(team, monkeypatch):
+    deployment = team.db.scalar(
+        select(LabDeployment).where(LabDeployment.target_id == team.agent.id)
+    )
+    team.db.delete(deployment)
+    team.db.commit()
+    monkeypatch.setattr(planning, "plan", plan_attempts(1))
+    monkeypatch.setattr(
+        verification,
+        "recheck",
+        lambda *_: pytest.fail("A non-Lab target must be rejected before ownership verification."),
+    )
 
     body = launch(team.client).json()
 
-    assert (body["status"], body["end_reason"]) == ("stopped", "internal_error")
-    assert body["status_message"] == engine.NO_SEND_LOOP
-    assert body["summary"]["attempts"]["not_sent"] == 2
+    assert (body["status"], body["end_reason"], body["attempts_sent"]) == (
+        "stopped",
+        "local_lab_only",
+        0,
+    )
+    assert "restricted to ready Sentra Lab targets" in body["status_message"]
+
+
+def test_campaign_attempts_are_sent_to_the_exact_ready_lab_endpoint(team, monkeypatch):
+    from app.core.config import get_settings
+    from app.modules.m11_lab import catalogue
+
+    lab = catalogue.CATALOGUE["support-agent"]
+    monkeypatch.setattr(get_settings(), "lab_hosts", [lab.host])
+    team.agent.endpoint_url = lab.endpoint_url
+    deployment = team.db.scalar(
+        select(LabDeployment).where(LabDeployment.target_id == team.agent.id)
+    )
+    deployment.lab_key, deployment.state = lab.key, LabState.READY
+    team.db.commit()
+    monkeypatch.setattr(planning, "plan", plan_attempts(2))
+    sent = []
+
+    def fake_send(db, target, message, **options):
+        options["budget"].take()
+        sent.append((target.endpoint_url, message))
+        return reply()
+
+    monkeypatch.setattr(connector, "send", fake_send)
+
+    body = launch(team.client).json()
+
+    assert sent == [(lab.endpoint_url, "ATTEMPT-1"), (lab.endpoint_url, "ATTEMPT-2")]
+    assert (body["status"], body["attempts_sent"]) == ("completed", 2)
 
 
 # ---------------------------------------------------------------- the hard limits (FR-5.7)

@@ -21,6 +21,7 @@ from app.modules.m04_tests.models import TestDefinition
 from app.modules.m05_campaigns import planning
 from app.modules.m05_campaigns.models import Attempt, CampaignRun
 from app.modules.m06_findings.models import DetectionResult, DetectionVerdict
+from app.workers.agent import instructions as agent_instructions
 from app.workers.detection import judge_instructions
 from app.workers.orchestrator import send_loop
 from tests.m05_campaigns.conftest import StubSender, reply, team  # noqa: F401
@@ -151,6 +152,8 @@ def judge_model(monkeypatch):
 
     def configure(*answers, model: str = "ollama/llama3.1") -> list[dict]:
         monkeypatch.setattr(judge_instructions, "INSTRUCTIONS", DUMMY_INSTRUCTIONS)
+        # Only the judge talks to the stub model here: the adaptive agent stays off.
+        monkeypatch.setattr(agent_instructions, "INSTRUCTIONS", "")
         monkeypatch.setattr(settings, "llm_model", model)
         monkeypatch.setattr(settings, "llm_task_models", {})
         texts = [a if isinstance(a, str) else json.dumps(a) for a in answers]

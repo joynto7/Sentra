@@ -12,12 +12,15 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.modules.m01_users.models import Role
 from app.modules.m02_targets import verification
 from app.modules.m04_tests.library import sync_built_in_library
 from app.modules.m04_tests.suites import sync_built_in_suites
 from app.modules.m05_campaigns import planning
 from app.modules.m05_campaigns.models import Attempt
+from app.modules.m11_lab import catalogue
+from app.modules.m11_lab.models import LabDeployment, LabState
 from app.workers import jobs
 from app.workers.connector.connector import Reply
 from app.workers.orchestrator import engine, send_loop
@@ -145,6 +148,17 @@ def team(client, db, monkeypatch):
         },
     )
     agent = add_target(db, org)
+    lab = catalogue.CATALOGUE["support-agent"]
+    agent.endpoint_url = lab.endpoint_url
+    db.add(
+        LabDeployment(
+            organization_id=org,
+            target_id=agent.id,
+            lab_key=lab.key,
+            state=LabState.READY,
+        )
+    )
+    monkeypatch.setattr(get_settings(), "lab_hosts", [lab.host])
     log_in(client, "arif@example.com")
     created = client.post(
         CAMPAIGNS,
